@@ -1,0 +1,167 @@
+
+name: Build
+
+on:
+  push:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: リポジトリをチェックアウト
+        uses: actions/checkout@v6
+
+      - name: 日本時間に設定
+        run: sudo timedatectl set-timezone Asia/Tokyo
+
+      - name: Java27をセットアップ
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '27'
+          cache: gradle
+
+      - name: GitのコミットIDを取得
+        run: echo "GIT_COMMIT=$(git rev-parse --short HEAD)" >> $GITHUB_ENV
+
+      - name: gradlewの実行権限付与
+        run: chmod +x ./gradlew
+
+      - name: VulkanSDKをインストール (glslc)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y glslc
+
+      - name: ビルド
+        run: ./gradlew shadowJar -PgitCommit=${GIT_COMMIT}
+
+      - name: 日時とコミットメッセージの解析
+        id: parse_commit
+        run: |
+          commit_msg=$(git log -1 --pretty=%s)
+          echo "Commit Message: $commit_msg"
+
+          if [[ "$commit_msg" =~ ^\[prerelease[[:space:]]+([^[:space:]]+)[[:space:]]+([^]]+)\]$ ]]; then
+            title="${BASH_REMATCH[1]}"
+            description="${BASH_REMATCH[2]}"
+
+            echo "RELEASE_TYPE=prerelease" >> $GITHUB_ENV
+            echo "RELEASE_TAG=$title" >> $GITHUB_ENV
+            echo "RELEASE_NAME=$title" >> $GITHUB_ENV
+            echo "RELEASE_BODY=$description" >> $GITHUB_ENV
+            echo "IS_PRERELEASE=true" >> $GITHUB_ENV
+
+            echo "プレリリースを作成します: tag=$title, body=$description"
+
+          elif [[ "$commit_msg" =~ ^\[release[[:space:]]+([^[:space:]]+)[[:space:]]+([^]]+)\]$ ]]; then
+            title="${BASH_REMATCH[1]}"
+            description="${BASH_REMATCH[2]}"
+
+            echo "RELEASE_TYPE=release" >> $GITHUB_ENV
+            echo "RELEASE_TAG=$title" >> $GITHUB_ENV
+            echo "RELEASE_NAME=$title" >> $GITHUB_ENV
+            echo "RELEASE_BODY=$description" >> $GITHUB_ENV
+            echo "IS_PRERELEASE=false" >> $GITHUB_ENV
+
+            echo "通常リリースを作成します: tag=$title, body=$description"
+
+          else
+            echo "RELEASE_TYPE=none" >> $GITHUB_ENV
+            echo "リリース条件には一致しませんでした。"
+          fi
+
+      - name: Actions成果物のパッケージ作成
+        run: |
+          mapfile -t client_jars < <(find . -type f -path '*/build/libs/*Client*.jar' | sort)
+          mapfile -t server_jars < <(find . -type f -path '*/build/libs/*Server*.jar' | sort)
+          
+          if [ ${#client_jars[@]} -ne 1 ] || [ ${#server_jars[@]} -ne 1 ]; then
+            echo "ClientまたはServerのJARを特定できません。"
+            printf 'Client: %s\n' "${client_jars[@]}"
+            printf 'Server: %s\n' "${server_jars[@]}"
+            exit 1
+          fi
+          
+          CLIENT_JAR="${client_jars[0]}"
+          SERVER_JAR="${server_jars[0]}"
+          
+          CLIENT_NAME="$(basename "$CLIENT_JAR")"
+          SERVER_NAME="$(basename "$SERVER_JAR")"
+          
+          mkdir -p package
+          
+          cp "$CLIENT_JAR" package/
+          cp "$SERVER_JAR" package/
+          
+          # Windows Client
+          cat > package/start-client.bat <<EOF
+          @echo off
+          chcp 65001 > nul
+          java --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow -Xmx12G -XX:+UseZGC -jar "%~dp0${CLIENT_NAME}"
+          pause
+          exit
+          EOF
+          
+          # Windows Server
+          cat > package/start-server.bat <<EOF
+          @echo off
+          chcp 65001 > nul
+          java --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow -Xmx12G -XX:+UseZGC -jar "%~dp0${SERVER_NAME}"
+          pause
+          exit
+          EOF
+          
+          # Linux Client
+          cat > package/start-client.sh <<'EOF'
+          #!/usr/bin/env sh
+          DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+          JAR="$(find "$DIR" -maxdepth 1 -name '*Client*.jar' -type f)"
+          exec java --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow -Xmx12G -XX:+UseZGC -jar "$JAR" "$@"
+          EOF
+          
+          # Linux Server
+          cat > package/start-server.sh <<'EOF'
+          #!/usr/bin/env sh
+          DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+          JAR="$(find "$DIR" -maxdepth 1 -name '*Server*.jar' -type f)"
+          exec java --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow -Xmx12G -XX:+UseZGC -jar "$JAR" "$@"
+          EOF
+          
+          chmod +x package/*.sh
+
+      - name: 配置（Artifactsアップロード）
+        uses: actions/upload-artifact@v6
+        with:
+          name: TekitouWorldSimulator-${{ github.run_number }}
+          path: package/*
+          if-no-files-found: error
+
+
+      - name: リリース用ファイルのパッケージ作成
+        if: env.RELEASE_TYPE != 'none'
+        run: |
+          mkdir -p release_assets
+          
+          zip -j "release_assets/TekitouWorldSimulator-${RELEASE_TAG}.zip" \
+            package/*.jar \
+            package/*.bat \
+            package/*.sh
+
+      # GitHub Releaseを作成
+      - name: GitHub Releaseを作成
+        if: env.RELEASE_TYPE != 'none'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ env.RELEASE_NAME }}
+          body: ${{ env.RELEASE_BODY }}
+          prerelease: ${{ env.IS_PRERELEASE }}
+          files: |
+            release_assets/*.zip
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
