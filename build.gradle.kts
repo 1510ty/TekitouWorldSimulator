@@ -17,6 +17,6 @@ subprojects {
     version = rootProject.version
 
     apply(plugin = "java")
-    apply(plugin = "java-library")
+//    apply(plugin = "java-library")
 
 }

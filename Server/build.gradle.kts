@@ -9,6 +9,7 @@ repositories {
 
 
 dependencies {
+    implementation(project(":common"))
 
 }
 
@@ -48,11 +49,11 @@ tasks.register<Exec>("run") {
                 .lowercase().contains("windows")) {
 
             val command =
-                "chcp 65001 && java --enable-native-access=ALL-UNNAMED " +
+                "chcp 65001 > nul && java --enable-native-access=ALL-UNNAMED " +
                         "--sun-misc-unsafe-memory-access=allow " +
                         "-Xmx12G -Xms1G " +
-                        "-XX:+UseStringDeduplication -XX:+UseZGC " +
-                        "-jar \"$jarFile\" && pause && exit"
+                        "-XX:+UseZGC " +
+                        "-jar \"$jarFile\" --memory-monitor && pause && exit"
 
             commandLine(
                 "cmd",
@@ -70,9 +71,10 @@ tasks.register<Exec>("run") {
                 "--enable-native-access=ALL-UNNAMED",
                 "--sun-misc-unsafe-memory-access=allow",
                 "-Xmx12G -Xmx1G",
-                "-XX:+UseStringDeduplication -XX:+UseZGC",
+                "-XX:+UseZGC",
                 "-jar",
-                jarFile
+                jarFile,
+                "--memory-monitor"
             )
         }
     }

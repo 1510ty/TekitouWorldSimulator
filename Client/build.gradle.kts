@@ -112,6 +112,8 @@ repositories {
 
 dependencies {
 
+    implementation(project(":common"))
+
     // ------------------------------------
     // SWT
     // ------------------------------------
@@ -244,11 +246,11 @@ tasks.register<Exec>("run") {
                 .lowercase().contains("windows")) {
 
             val command =
-                "chcp 65001 && java --enable-native-access=ALL-UNNAMED " +
+                "chcp 65001 > nul && java --enable-native-access=ALL-UNNAMED " +
                         "--sun-misc-unsafe-memory-access=allow " +
                         "-Xmx12G -Xms1G " +
                         "-XX:+UseZGC " +
-                        "-jar \"$jarFile\" --debug --enable_validation_layer && pause && exit"
+                        "-jar \"$jarFile\" --memory-monitor --debug --enable_validation_layer && pause && exit"
 
             commandLine(
                 "cmd",
@@ -262,11 +264,14 @@ tasks.register<Exec>("run") {
         } else {
 
             commandLine(
-                "java --enable-native-access=ALL-UNNAMED " +
-                        "--sun-misc-unsafe-memory-access=allow " +
-                        "-Xmx12G -Xms1G " +
-                        "-XX:+UseZGC " +
-                        "-jar \"$jarFile\" --debug --enable_validation_layer"
+                "java",
+                "--enable-native-access=ALL-UNNAMED",
+                "--sun-misc-unsafe-memory-access=allow",
+                "-Xmx12G -Xmx1G",
+                "-XX:+UseZGC",
+                "-jar",
+                jarFile,
+                "--memory-monitor"
             )
         }
     }
