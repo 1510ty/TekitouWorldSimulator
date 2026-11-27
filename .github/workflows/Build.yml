@@ -74,6 +74,7 @@ jobs:
           fi
 
       - name: Actions成果物のパッケージ作成
+        id: package
         run: |
           mapfile -t client_jars < <(find . -type f -path '*/build/libs/*Client*.jar' | sort)
           mapfile -t server_jars < <(find . -type f -path '*/build/libs/*Server*.jar' | sort)
@@ -90,6 +91,19 @@ jobs:
           
           CLIENT_NAME="$(basename "$CLIENT_JAR")"
           SERVER_NAME="$(basename "$SERVER_JAR")"
+          
+          CLIENT_VERSION="${CLIENT_NAME#*Client-}"
+          CLIENT_VERSION="${CLIENT_VERSION%.jar}"
+          
+          SERVER_VERSION="${SERVER_NAME#*Server-}"
+          SERVER_VERSION="${SERVER_VERSION%.jar}"
+          
+          if [ "$CLIENT_VERSION" != "$SERVER_VERSION" ]; then
+          echo "ClientとServerのバージョンが一致しません。"
+          exit 1
+          fi
+          
+          echo "version=$CLIENT_VERSION" >> "$GITHUB_OUTPUT"
           
           mkdir -p package
           
@@ -135,7 +149,7 @@ jobs:
       - name: 配置（Artifactsアップロード）
         uses: actions/upload-artifact@v6
         with:
-          name: TekitouWorldSimulator-${{ github.run_number }}
+          name: TekitouWorldSimulator-${{ steps.package.outputs.version }}
           path: package/*
           if-no-files-found: error
 
@@ -143,12 +157,48 @@ jobs:
       - name: リリース用ファイルのパッケージ作成
         if: env.RELEASE_TYPE != 'none'
         run: |
-          mkdir -p release_assets
+          mkdir -p release_assets release_package
+          
+          CLIENT_JAR="$(find package -maxdepth 1 -type f -name '*Client*.jar' -print -quit)"
+          SERVER_JAR="$(find package -maxdepth 1 -type f -name '*Server*.jar' -print -quit)"
+          
+          if [ -z "$CLIENT_JAR" ] || [ -z "$SERVER_JAR" ]; then
+            echo "ClientまたはServerのJARが見つかりません。"
+            exit 1
+          fi
+          
+          CLIENT_NAME="TekitouWorldSimulator-Client-${RELEASE_TAG}.jar"
+          SERVER_NAME="TekitouWorldSimulator-Server-${RELEASE_TAG}.jar"
+          
+          cp "$CLIENT_JAR" "release_package/$CLIENT_NAME"
+          cp "$SERVER_JAR" "release_package/$SERVER_NAME"
+          
+          # Windows Client
+          cat > release_package/start-client.bat <<EOF
+          @echo off
+          chcp 65001 > nul
+          java --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow -Xmx12G -XX:+UseZGC -jar "%~dp0${CLIENT_NAME}"
+          pause
+          exit
+          EOF
+          
+          # Windows Server
+          cat > release_package/start-server.bat <<EOF
+          @echo off
+          chcp 65001 > nul
+          java --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow -Xmx12G -XX:+UseZGC -jar "%~dp0${SERVER_NAME}"
+          pause
+          exit
+          EOF
+          
+          cp package/start-client.sh package/start-server.sh release_package/
+          
+          chmod +x release_package/*.sh
           
           zip -j "release_assets/TekitouWorldSimulator-${RELEASE_TAG}.zip" \
-            package/*.jar \
-            package/*.bat \
-            package/*.sh
+            release_package/*.jar \
+            release_package/*.bat \
+            release_package/*.sh
 
       # GitHub Releaseを作成
       - name: GitHub Releaseを作成
